@@ -5,7 +5,7 @@ MODELS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/talkie/models"
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 HF_BASE="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
-HOTKEY="${1:-<Alt>space}"
+HOTKEY="${1:-<Control><Shift>space}"
 WITH_HINDI="${WITH_HINDI:-0}"
 
 mkdir -p "$MODELS_DIR" "$BIN_DIR" "$APP_DIR"

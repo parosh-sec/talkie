@@ -35,7 +35,7 @@ mkdir -p ~/.local/share/talkie/models
 curl -L "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz" | gzip -d > ~/.local/share/talkie/models/en-ru-uk.tzf
 curl -L "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz" | gzip -d > ~/.local/share/talkie/models/silero_vad.onnx
 
-# Build & install binary + register GNOME shortcut (default: Alt+Space)
+# Build & install binary + register GNOME shortcut (default: Ctrl+Shift+Space)
 cargo build --release
 ./target/release/talkie setup
 ```
@@ -45,14 +45,14 @@ cargo build --release
 ## Usage
 
 Once `talkie setup` finishes:
-- Press **`Alt+Space`** anywhere (browser, editor, chat app) → notification says **Listening...**
+- Press **`Ctrl+Shift+Space`** anywhere (browser, editor, chat app) → notification says **Listening...**
 - Speak your sentence
-- Press **`Alt+Space`** again → text is transcribed, copied to clipboard, and pasted into the active window (if `ydotool`/`xdotool` is available)
+- Press **`Ctrl+Shift+Space`** again → text is transcribed, copied to clipboard, and pasted into the active window (if `ydotool`/`xdotool` is available)
 
 Other commands:
 
 ```bash
-talkie setup --hotkey "<Super>h"   # Change the GNOME global shortcut
+talkie setup --hotkey "<Super><Alt>space"  # Change the GNOME global shortcut
 talkie once                        # Record in terminal until Enter
 talkie file sample.wav             # Transcribe a 16 kHz mono WAV file
 talkie config                      # View active configuration
@@ -66,7 +66,7 @@ talkie uninstall                   # Remove binary & GNOME hotkey
 
 ```toml
 lang = "en"
-hotkey = "<Alt>space"
+hotkey = "<Control><Shift>space"
 beam = 4            # 4 = accurate (default), 1 = fastest greedy
 threads = 2         # CPU threads during decoding
 auto_paste = true   # requires ydotool (Wayland) or xdotool (X11)

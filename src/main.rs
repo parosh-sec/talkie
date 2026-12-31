@@ -354,7 +354,7 @@ USAGE:
 
 OPTIONS:
     -l, --lang <en|hi>             Language code (default: en)
-    -k, --hotkey <BINDING>         GNOME shortcut for setup (default: <Alt>space)
+    -k, --hotkey <BINDING>         GNOME shortcut for setup (default: <Control><Shift>space)
     -b, --beam <N>                 Beam width (default: 4; 1 = fastest greedy)
     -t, --threads <N>              CPU threads (default: 2)
         --no-paste                 Only copy to clipboard, don't auto-paste

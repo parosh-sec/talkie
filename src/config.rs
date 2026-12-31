@@ -15,7 +15,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             lang: "en".to_string(),
-            hotkey: "<Alt>space".to_string(),
+            hotkey: "<Control><Shift>space".to_string(),
             beam: 4,
             threads: 2,
             auto_paste: true,

@@ -31,7 +31,7 @@ def find_talkie_bin() -> str:
 def load_config() -> dict:
     cfg = {
         "lang": "en",
-        "hotkey": "<Alt>space",
+        "hotkey": "<Control><Shift>space",
         "beam": 4,
         "threads": 2,
         "auto_paste": True,
@@ -161,13 +161,25 @@ class TalkieWindow(Gtk.ApplicationWindow):
         grid.attach(lang_lbl, 0, 0, 1, 1)
         grid.attach(self.lang_dd, 1, 0, 1, 1)
 
-        # Hotkey
+        # Hotkey with click-to-capture button
         hk_lbl = Gtk.Label(label="Hotkey", halign=Gtk.Align.START)
+        hk_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        hk_box.set_hexpand(True)
         self.hk_entry = Gtk.Entry()
         self.hk_entry.set_text(self.cfg["hotkey"])
         self.hk_entry.set_hexpand(True)
+        self.hk_capture_btn = Gtk.Button(label="Set")
+        self.hk_capture_btn.set_tooltip_text("Click, then press your desired shortcut keys")
+        self.hk_capture_btn.connect("clicked", self.on_start_capture)
+        hk_box.append(self.hk_entry)
+        hk_box.append(self.hk_capture_btn)
         grid.attach(hk_lbl, 0, 1, 1, 1)
-        grid.attach(self.hk_entry, 1, 1, 1, 1)
+        grid.attach(hk_box, 1, 1, 1, 1)
+
+        self.capturing_hotkey = False
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self.on_key_pressed)
+        self.add_controller(key_ctrl)
 
         # Toggles
         self.paste_switch = Gtk.Switch(active=self.cfg["auto_paste"], halign=Gtk.Align.END)
@@ -211,6 +223,43 @@ class TalkieWindow(Gtk.ApplicationWindow):
         self.cfg["auto_paste"] = self.paste_switch.get_active()
         self.cfg["remove_fillers"] = self.filler_switch.get_active()
         return self.cfg
+
+    def on_start_capture(self, _btn):
+        self.capturing_hotkey = True
+        self.hk_capture_btn.set_label("Press keys…")
+        self.status_label.set_text("Press a key combo (Esc to cancel)")
+
+    def on_key_pressed(self, _ctrl, keyval, _keycode, state):
+        if not self.capturing_hotkey:
+            return False
+
+        # Ignore lone modifier presses until a main key is hit.
+        if keyval in (
+            Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
+            Gdk.KEY_Control_L, Gdk.KEY_Control_R,
+            Gdk.KEY_Alt_L, Gdk.KEY_Alt_R,
+            Gdk.KEY_Super_L, Gdk.KEY_Super_R,
+            Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
+        ):
+            return True
+
+        self.capturing_hotkey = False
+        self.hk_capture_btn.set_label("Set")
+
+        if keyval == Gdk.KEY_Escape:
+            self.status_label.set_text("Hotkey capture cancelled")
+            return True
+
+        accel = Gtk.accelerator_name(keyval, state & Gtk.accelerator_get_default_mod_mask())
+        if not accel:
+            self.status_label.set_text("Could not read shortcut")
+            return True
+
+        # GNOME gsettings prefers <Control> / <Alt> / <Shift> / <Super>
+        accel = accel.replace("<Primary>", "<Control>")
+        self.hk_entry.set_text(accel)
+        self.status_label.set_text(f"Captured {accel} — click Save & Apply")
+        return True
 
     def on_save(self, _btn):
         cfg = self._collect_cfg()
