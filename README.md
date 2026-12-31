@@ -1,121 +1,162 @@
-# talkie
+# Talkie
+
+<p align="center">
+  <img src="icons/talkie.svg" alt="Talkie icon" width="88" />
+</p>
 
 An ultra-lightweight, 100% offline voice-to-text dictation app built in Rust and powered by Telegram's [TinyASR](https://github.com/dkaraush/tinyasr).
 
-- **Tiny binary:** **1.4 MB** Rust engine + **~9 KB** native GTK4 desktop window (zero extra crates, zero Electron/WebKit!)
-- **Tiny model:** **~39 MB** for English (`en-ru-uk.tzf` + `silero_vad.onnx`), or **~80 MB** with Hindi (`hi-mr-ur.tzf`)
-- **Low RAM:** **~56 MiB** peak RSS when loaded (only one language is loaded at a time, so adding Hindi costs **0 MB extra RAM**)
-- **0% idle CPU:** Runs on demand when you hit your hotkey and exits immediately after
-- **100% offline & private:** No cloud APIs, no subscriptions, no GPU required
+- **1.4 MB Rust engine** (`talkie`) with zero external Rust crates beyond `tinyasr`
+- **34 MB all-in-one `.deb` installer** — English model & Silero VAD included, works offline immediately
+- **~56 MiB RAM** when loaded *(vs. ~220–320 MiB for Whisper Tiny / Moonshine Tiny)*
+- **0% idle CPU** — launches on hotkey and exits cleanly after pasting
+- **Live floating pill** — animated audio waveform bars + real-time streaming text while you speak
+- **100% offline & private** — no cloud APIs, no subscriptions, no GPU required
 
 ---
 
-## Quick Install (Linux — `.deb`, Recommended)
+## Install (Recommended — `.deb`)
 
-Download **`talkie_0.1.0_amd64.deb`** from [Releases](https://github.com/parosh-sec/talkie/releases) (includes the English model — works 100% offline immediately!):
+For Ubuntu, Debian, Kali, Mint, Pop!_OS, and other Debian-based distros:
 
-```bash
-sudo apt install ./talkie_0.1.0_amd64.deb
-```
+1. Download **`talkie_0.1.0_amd64.deb`** from [Releases](https://github.com/parosh-sec/talkie/releases).
+2. Install it:
+   ```bash
+   sudo apt install ./talkie_0.1.0_amd64.deb
+   ```
+3. Register the global hotkey (**`Ctrl+Shift+Space`** on GNOME Wayland/X11):
+   ```bash
+   talkie setup
+   ```
+4. *(Optional, for automatic `Ctrl+V` pasting into browsers/apps on Wayland)*:
+   ```bash
+   sudo apt install ydotool
+   systemctl --user enable --now ydotool
+   ```
 
-Then open **Talkie** from your app menu (or run `talkie setup` to bind **`Ctrl+Shift+Space`** automatically).
-
-### Optional: Build the `.deb` or Install from Source
-
-### Requirements
-- Rust toolchain (`cargo`, edition 2024 — Rust 1.85+)
-- Audio recorder: `pw-record` (PipeWire) or `arecord` (ALSA)
-- Clipboard: `wl-copy` (Wayland) or `xclip`/`xsel` (X11)
-- *(Optional)* `ydotool` (Wayland) or `xdotool` (X11) for automatic `Ctrl+V` paste
-- *(Optional)* `notify-send` for listening/done notifications
-
-### 1. Build & download **only** the English model (~39 MB)
-
-> Do **not** clone the full TinyASR repo unless you want all 1.3 GB of other languages. Use `install.sh` to grab only the English pack + Silero VAD directly from Hugging Face.
-
-```bash
-./install.sh
-```
-
-Or manually:
-
-```bash
-# Download only English + Silero VAD (~39 MB extracted)
-mkdir -p ~/.local/share/talkie/models
-curl -L "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz" | gzip -d > ~/.local/share/talkie/models/en-ru-uk.tzf
-curl -L "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz" | gzip -d > ~/.local/share/talkie/models/silero_vad.onnx
-
-# Build & install binary + register GNOME shortcut (default: Ctrl+Shift+Space)
-cargo build --release
-./target/release/talkie setup
-```
+You're done — **no need to keep any window open.**
 
 ---
 
-## Usage
+## How to Use
 
-Once `talkie setup` finishes:
-- Press **`Ctrl+Shift+Space`** anywhere (browser, editor, chat app) → notification says **Listening...**
-- Speak your sentence
-- Press **`Ctrl+Shift+Space`** again → text is transcribed, copied to clipboard, and pasted into the active window (if `ydotool`/`xdotool` is available)
+1. Click inside any text box (Chrome, WhatsApp, VS Code, terminal, etc.).
+2. Press **`Ctrl+Shift+Space`**.
+   - A small dark floating pill appears with a pulsing red dot and live waveform bars.
+3. Speak — words appear live inside the pill as you talk.
+4. Press **`Ctrl+Shift+Space`** again (or click **Stop** / press `Enter` or `Esc`).
+   - The pill hides immediately so focus returns to your cursor, and Talkie pastes your text straight in.
 
-Other commands:
+### Settings App
+Open **Talkie** from your application menu (or run `talkie-gui`) to:
+- Switch language (**English** / **Hindi**)
+- Change the global hotkey (click **Change** → press any key combo — auto-applies immediately)
+- Toggle **Auto-paste (`Ctrl+V`)** and **Remove fillers (`uh`, `um`)**
 
+### CLI Commands
 ```bash
-talkie setup --hotkey "<Super><Alt>space"  # Change the GNOME global shortcut
-talkie once                        # Record in terminal until Enter
-talkie file sample.wav             # Transcribe a 16 kHz mono WAV file
-talkie config                      # View active configuration
-talkie models                      # List installed models
-talkie uninstall                   # Remove binary & GNOME hotkey
+talkie setup                              # Register GNOME shortcut & save config
+talkie setup --hotkey "<Super><Alt>space" # Use a custom hotkey
+talkie toggle                             # Start/stop live dictation pill
+talkie once                               # Record in terminal until Enter
+talkie file sample.wav                    # Transcribe a 16 kHz mono WAV file
+talkie config                             # Show active configuration
+talkie models                             # List installed models
+talkie uninstall                          # Remove GNOME shortcut & local binary
 ```
 
-### Configuration
-
-`talkie setup` creates `~/.config/talkie/config.toml`:
+### Configuration File
+Stored at `~/.config/talkie/config.toml`:
 
 ```toml
 lang = "en"
 hotkey = "<Control><Shift>space"
 beam = 4            # 4 = accurate (default), 1 = fastest greedy
 threads = 2         # CPU threads during decoding
-auto_paste = true   # requires ydotool (Wayland) or xdotool (X11)
+auto_paste = true
 remove_fillers = true
 ```
 
 ---
 
+## Adding Hindi (Optional)
+
+Talkie loads **only one language at a time**, so adding Hindi costs **0 MB extra RAM** and **~41 MB** of disk space:
+
+```bash
+mkdir -p ~/.local/share/talkie/models
+curl -fsSL "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz" \
+  | gzip -d > ~/.local/share/talkie/models/hi-mr-ur.tzf
+```
+
+Then select **Hindi** inside the **Talkie** settings window (or pass `--lang hi`).
+
+---
+
+## Building from Source / Rebuilding the `.deb`
+
+Requirements: Rust 1.85+ (edition 2024), `cargo`, `dpkg-deb`, and the `tinyasr` source in `vendor/tinyasr` *(do not keep the 1.3 GB `models/` folder — only English + Silero VAD are needed)*.
+
+```bash
+# Build release binary (~1.4 MB)
+cargo build --release
+
+# Build all-in-one .deb (~34 MB)
+./scripts/build-deb.sh
+```
+
+---
+
+## Uninstall
+
+If installed via `.deb`:
+```bash
+talkie uninstall
+sudo apt remove talkie
+```
+
+If installed manually in `~/.local/`:
+```bash
+talkie uninstall
+rm -f ~/.local/bin/talkie ~/.local/bin/talkie-gui ~/.local/bin/talkie-pill
+rm -f ~/.local/share/applications/talkie.desktop
+rm -f ~/.local/share/icons/hicolor/scalable/apps/talkie.svg
+rm -rf ~/.local/share/talkie ~/.config/talkie
+```
+
+---
+
+## Project Structure
+
+```text
+talkie/
+├── Cargo.toml
+├── icons/talkie.svg         # Custom vector app icon
+├── install.sh               # Source installer script
+├── scripts/build-deb.sh     # Builds all-in-one .deb package
+├── talkie-gui               # Minimal GTK4 settings window
+├── talkie-pill              # Animated floating listening pill
+├── talkie.desktop           # Linux app menu entry
+└── src/
+    ├── main.rs              # CLI, setup, toggle, live stream
+    ├── asr.rs               # TinyASR wrapper & LiveTranscript
+    ├── audio.rs             # PipeWire/ALSA 16 kHz capture
+    ├── cleanup.rs           # Rule-based filler removal
+    ├── config.rs            # Zero-dep config reader/writer
+    └── platform/
+        ├── mod.rs           # Cross-platform OS trait
+        └── linux.rs         # Wayland/X11 clipboard, ydotool & GNOME shortcuts
+```
+
 ## How It Compares
 
 | Project | Engine | Footprint | Notes |
 | :--- | :--- | :--- | :--- |
-| **talkie** | TinyASR (Rust) | **1.4 MB binary + 39 MB model** | Minimal CLI + hotkey toggle, zero extra crates, 0% idle CPU |
-| [Nevisa](https://github.com/mrebrahimi16/nevisa) | TinyASR (Rust) | Small | Desktop dictation app powered by TinyASR (Linux/Windows/macOS) |
+| **Talkie** | TinyASR (Rust) | **1.4 MB binary + 39 MB model** | 0% idle CPU, live pill, 34 MB all-in-one `.deb` |
+| [Nevisa](https://github.com/mrebrahimi16/nevisa) | TinyASR (Rust) | Small | Desktop dictation app powered by TinyASR |
 | [Handy](https://handy.computer) | Whisper variants | Larger | Polished GUI desktop app |
 | [Voxtype](https://voxtype.io) | Whisper / local | Medium | Great Wayland compositor dictation utility |
-| [Nerd-dictation](https://github.com/ideasman42/nerd-dictation) | VOSK (Python) | Small | Classic lightweight Python script; older, no smart punctuation |
-
----
-
-## Auto-Paste on GNOME Wayland
-
-Copying to the clipboard works out of the box via `wl-copy`. If you also want `talkie` to automatically press `Ctrl+V` after transcribing on GNOME Wayland, install and enable `ydotool`. On X11, install `xdotool`.
-
-## Adding Another Language (Optional)
-
-You can drop any other `.tzf` language pack from `TelegramMessenger/TinyASR` on Hugging Face into `~/.local/share/talkie/models/` (for example `hi-mr-ur.tzf` for Hindi) and run:
-
-```bash
-talkie once --lang hi
-```
-
-## Roadmap
-
-- [x] Linux (PipeWire/ALSA + Wayland/X11 clipboard & paste)
-- [x] Zero-dependency config & automatic GNOME hotkey setup
-- [ ] Live streaming partial text (`tinyasr::Session`)
-- [ ] Windows & macOS platform backends (`src/platform/`)
-- [ ] Optional tiny floating listening indicator
+| [Nerd-dictation](https://github.com/ideasman42/nerd-dictation) | VOSK (Python) | Small | Classic lightweight Python script |
 
 ## License
 
