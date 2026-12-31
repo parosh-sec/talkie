@@ -253,6 +253,7 @@ class TalkieWindow(Gtk.ApplicationWindow):
         root.append(hint)
 
         key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         key_ctrl.connect("key-pressed", self.on_key_pressed)
         self.add_controller(key_ctrl)
 
@@ -320,9 +321,15 @@ class TalkieWindow(Gtk.ApplicationWindow):
             return True
 
         accel = accel.replace("<Primary>", "<Control>")
+        # GNOME expects lowercase single-letter keys inside accelerators (e.g., <Control><Shift>h).
+        if ">" in accel:
+            prefix, key_part = accel.rsplit(">", 1)
+            if len(key_part) == 1 and key_part.isupper():
+                accel = f"{prefix}>{key_part.lower()}"
+
         self.hk_entry.set_text(accel)
         self.hk_display.set_text(pretty_hotkey(accel))
-        self.status_label.set_text(f"Captured {pretty_hotkey(accel)} — click Save & Apply")
+        self.on_save(None)
         return True
 
     def _collect_cfg(self) -> dict:
