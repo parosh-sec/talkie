@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Minimal native GTK4 desktop app for talkie (zero extra crates, uses system GTK4)."""
 
+import gzip
 import os
 import subprocess
 import threading
+import urllib.request
 from pathlib import Path
 
 import gi
@@ -15,6 +17,7 @@ from gi.repository import Gdk, GLib, Gtk
 HOME = Path.home()
 CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "talkie" / "config.toml"
 MODELS_DIR = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "talkie" / "models"
+HINDI_MODEL_URL = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/hi-mr-ur.tzf.gz"
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "talkie"
 PID_FILE = RUNTIME_DIR / "pill.pid"
 TALKIE_BIN = HOME / ".local/bin/talkie"
@@ -194,14 +197,17 @@ class TalkieWindow(Gtk.ApplicationWindow):
 
         # Language
         self.lang_values = ["en", "hi"]
-        lang_names = [
-            f"English ({'installed' if model_installed('en') else 'missing'})",
-            f"Hindi ({'installed' if model_installed('hi') else 'missing'})",
-        ]
-        self.lang_dd = Gtk.DropDown.new_from_strings(lang_names)
+        self.lang_dd = Gtk.DropDown.new_from_strings(self._lang_labels())
         self.lang_dd.set_selected(0 if self.cfg["lang"] != "hi" else 1)
         self.lang_dd.set_size_request(210, -1)
+        self.lang_dd.connect("notify::selected", self._update_hindi_btn)
         settings_box.append(make_setting_row("Language", self.lang_dd))
+
+        # One-click Hindi download button (shown only if Hindi pack is missing)
+        self.hindi_btn = Gtk.Button(label="Download Hindi Pack (~31 MB download)")
+        self.hindi_btn.connect("clicked", self.on_download_hindi)
+        settings_box.append(self.hindi_btn)
+        self._update_hindi_btn()
 
         # Hotkey row with generous width + human-readable preview
         hk_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -259,6 +265,62 @@ class TalkieWindow(Gtk.ApplicationWindow):
 
         self._sync_button_state()
         GLib.timeout_add(600, self._sync_button_state)
+
+    def _lang_labels(self) -> list[str]:
+        return [
+            f"English ({'installed' if model_installed('en') else 'missing'})",
+            f"Hindi ({'installed' if model_installed('hi') else 'missing'})",
+        ]
+
+    def _update_hindi_btn(self, *_args):
+        missing = not model_installed("hi")
+        self.hindi_btn.set_visible(missing)
+
+    def on_download_hindi(self, _btn):
+        self.hindi_btn.set_sensitive(False)
+        self.hindi_btn.set_label("Downloading Hindi…")
+        self.status_label.set_text("Downloading Hindi model…")
+
+        def worker():
+            MODELS_DIR.mkdir(parents=True, exist_ok=True)
+            gz_tmp = MODELS_DIR / "hi-mr-ur.tzf.gz.part"
+            out_tmp = MODELS_DIR / "hi-mr-ur.tzf.part"
+            out_final = MODELS_DIR / "hi-mr-ur.tzf"
+            try:
+                def progress(block_num, block_size, total_size):
+                    if total_size > 0:
+                        pct = min(100, int(block_num * block_size * 100 / total_size))
+                        GLib.idle_add(self.status_label.set_text, f"Downloading Hindi model… {pct}%")
+
+                urllib.request.urlretrieve(HINDI_MODEL_URL, gz_tmp, reporthook=progress)
+                GLib.idle_add(self.status_label.set_text, "Extracting Hindi model…")
+                with gzip.open(gz_tmp, "rb") as src, open(out_tmp, "wb") as dst:
+                    while chunk := src.read(1024 * 1024):
+                        dst.write(chunk)
+                out_tmp.replace(out_final)
+                gz_tmp.unlink(missing_ok=True)
+
+                def finish_ok():
+                    sel = self.lang_dd.get_selected()
+                    model = Gtk.StringList.new(self._lang_labels())
+                    self.lang_dd.set_model(model)
+                    self.lang_dd.set_selected(sel)
+                    self.hindi_btn.set_visible(False)
+                    self.status_label.set_text("Hindi installed — ready to use!")
+
+                GLib.idle_add(finish_ok)
+            except Exception as exc:
+                gz_tmp.unlink(missing_ok=True)
+                out_tmp.unlink(missing_ok=True)
+
+                def finish_err():
+                    self.hindi_btn.set_sensitive(True)
+                    self.hindi_btn.set_label("Retry Hindi Download")
+                    self.status_label.set_text(f"Download failed: {exc}")
+
+                GLib.idle_add(finish_err)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _is_recording(self) -> bool:
         if not PID_FILE.exists():

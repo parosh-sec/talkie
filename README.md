@@ -81,7 +81,7 @@ remove_fillers = true
 
 ## Adding Hindi (Optional)
 
-Talkie loads **only one language at a time**, so adding Hindi costs **0 MB extra RAM** and **~41 MB** of disk space:
+Talkie loads **only one language at a time**, so adding Hindi costs **0 MB extra RAM** and **~41 MB** of disk space. Click **Download Hindi Pack** inside the **Talkie** settings window, or download it manually:
 
 ```bash
 mkdir -p ~/.local/share/talkie/models

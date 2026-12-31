@@ -6,10 +6,12 @@ ARCH="${ARCH:-amd64}"
 PKG_NAME="talkie_${VERSION}_${ARCH}"
 STAGE="/tmp/${PKG_NAME}"
 DIST_DIR="$(pwd)/dist"
-MODELS_SRC="${XDG_DATA_HOME:-$HOME/.local/share}/talkie/models"
-
-if [[ ! -f "$MODELS_SRC/en-ru-uk.tzf" || ! -f "$MODELS_SRC/silero_vad.onnx" ]]; then
-    echo "Error: English model or silero_vad.onnx missing in $MODELS_SRC"
+if [[ -f "${XDG_DATA_HOME:-$HOME/.local/share}/talkie/models/en-ru-uk.tzf" ]]; then
+    MODELS_SRC="${XDG_DATA_HOME:-$HOME/.local/share}/talkie/models"
+elif [[ -f "/usr/share/talkie/models/en-ru-uk.tzf" ]]; then
+    MODELS_SRC="/usr/share/talkie/models"
+else
+    echo "Error: English model or silero_vad.onnx not found in ~/.local/share/talkie/models or /usr/share/talkie/models"
     exit 1
 fi
 
