@@ -88,9 +88,10 @@ impl Recorder {
 }
 
 pub fn stop_pid(pid: u32) {
-    // Send SIGINT so pw-record/arecord flushes the WAV header cleanly before exiting.
+    // Send SIGTERM so pw-record/arecord exits cleanly and flushes the WAV header.
+    // (pw-record ignores SIGINT in non-interactive sessions.)
     let _ = Command::new("kill")
-        .args(["-INT", &pid.to_string()])
+        .args(["-TERM", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();

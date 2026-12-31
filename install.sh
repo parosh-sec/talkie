@@ -34,6 +34,7 @@ cargo build --release
 echo "[setup] Installing CLI, GUI launcher, desktop entry & registering hotkey ($HOTKEY)..."
 ./target/release/talkie setup --hotkey "$HOTKEY"
 install -m 755 ./talkie-gui "$BIN_DIR/talkie-gui"
+install -m 755 ./talkie-pill "$BIN_DIR/talkie-pill"
 sed "s|Exec=talkie-gui|Exec=$BIN_DIR/talkie-gui|" ./talkie.desktop > "$APP_DIR/talkie.desktop"
 echo "[ok] Installed app launcher: $APP_DIR/talkie.desktop"
 echo "Launch 'Talkie' from your app menu or run: $BIN_DIR/talkie-gui"

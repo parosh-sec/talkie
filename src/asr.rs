@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use tinyasr::{DEFAULT_BEAM, Models, Transcription, Word};
+use tinyasr::{DEFAULT_BEAM, Event, Models, Options, Session, Transcription, Word};
 
 pub struct AsrEngine {
     models: Models,
@@ -146,6 +146,56 @@ impl AsrEngine {
             self.threads,
             self.models.langs().join(", ")
         )
+    }
+
+    pub fn new_session(&self) -> Result<Session<'_>, String> {
+        let opts = Options {
+            beam: self.beam,
+            low_cpu: true,
+            ..Default::default()
+        };
+        Session::new(&self.models, &self.lang, opts)
+    }
+}
+
+/// Tracks committed + live partial text emitted by a streaming `tinyasr::Session`.
+#[derive(Default)]
+pub struct LiveTranscript {
+    committed: Vec<Word>,
+    partial: Vec<Word>,
+}
+
+impl LiveTranscript {
+    pub fn apply(&mut self, events: Vec<Event>) -> bool {
+        let mut changed = false;
+        for ev in events {
+            match ev {
+                Event::Commit(words) => {
+                    self.committed.extend(words);
+                    self.partial.clear();
+                    changed = true;
+                }
+                Event::Replace(words) => {
+                    self.committed = words;
+                    self.partial.clear();
+                    changed = true;
+                }
+                Event::Partial { open, tail } => {
+                    let mut p = open;
+                    p.extend(tail);
+                    self.partial = p;
+                    changed = true;
+                }
+                Event::Eou { .. } => {}
+            }
+        }
+        changed
+    }
+
+    pub fn full_text(&self) -> String {
+        let mut all = self.committed.clone();
+        all.extend(self.partial.iter().cloned());
+        join_words(&all)
     }
 }
 

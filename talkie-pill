@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Animated floating listening pill for talkie (live waveform + streaming text)."""
+
+import math
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+HOME = Path.home()
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "talkie"
+STOP_FILE = RUNTIME_DIR / "stop"
+PID_FILE = RUNTIME_DIR / "pill.pid"
+TALKIE_BIN = str(HOME / ".local/bin/talkie")
+
+CSS = b"""
+window.talkie-pill {
+    background-color: rgba(20, 22, 28, 0.96);
+    border-radius: 26px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.pill-text {
+    color: #f4f6fb;
+    font-size: 14px;
+    font-weight: 500;
+}
+.pill-muted {
+    color: rgba(244, 246, 251, 0.65);
+    font-size: 13px;
+}
+.pill-stop {
+    background-color: #ef4444;
+    color: white;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-weight: 600;
+    border: none;
+}
+.pill-stop:hover {
+    background-color: #dc2626;
+}
+"""
+
+
+class TalkiePill(Gtk.ApplicationWindow):
+    def __init__(self, app: Gtk.Application, lang: str):
+        super().__init__(application=app, title="Talkie Listening")
+        self.lang = lang
+        self.level = 0.0
+        self.smooth_level = 0.0
+        self.phase = 0.0
+        self.done = False
+        self.proc = None
+
+        self.set_decorated(False)
+        self.set_resizable(False)
+        self.set_default_size(460, 62)
+        self.add_css_class("talkie-pill")
+
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+        )
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        row.set_margin_top(10)
+        row.set_margin_bottom(10)
+        row.set_margin_start(16)
+        row.set_margin_end(12)
+        self.set_child(row)
+
+        # Animated waveform + pulsing red dot
+        self.wave = Gtk.DrawingArea()
+        self.wave.set_content_width(48)
+        self.wave.set_content_height(28)
+        self.wave.set_draw_func(self.draw_wave)
+        row.append(self.wave)
+
+        # Live streaming transcript label
+        self.text_label = Gtk.Label(label="Listening… speak now")
+        self.text_label.add_css_class("pill-muted")
+        self.text_label.set_xalign(0.0)
+        self.text_label.set_hexpand(True)
+        self.text_label.set_wrap(False)
+        self.text_label.set_ellipsize(1)  # Pango.EllipsizeMode.START shows newest words!
+        self.text_label.set_max_width_chars(42)
+        row.append(self.text_label)
+
+        # Stop button
+        self.stop_btn = Gtk.Button(label="Stop")
+        self.stop_btn.add_css_class("pill-stop")
+        self.stop_btn.connect("clicked", self.on_stop)
+        row.append(self.stop_btn)
+
+        # Esc stops cleanly
+        key_ctrl = Gtk.EventControllerKey()
+        key_ctrl.connect("key-pressed", self.on_key_pressed)
+        self.add_controller(key_ctrl)
+
+        self.connect("close-request", self.on_close)
+
+        GLib.timeout_add(33, self.tick_anim)
+        self.start_stream()
+
+    def draw_wave(self, _area, cr, width, height):
+        cy = height / 2.0
+        # Pulsing red recording dot
+        pulse = 0.72 + 0.28 * math.sin(self.phase * 2.2)
+        if self.done:
+            cr.set_source_rgba(0.20, 0.80, 0.45, 0.95)
+        else:
+            cr.set_source_rgba(0.95, 0.27, 0.27, pulse)
+        cr.arc(6, cy, 4.5, 0, math.tau)
+        cr.fill()
+
+        # 5 live audio bars
+        bar_w = 3.2
+        gap = 3.6
+        start_x = 18.0
+        for i in range(5):
+            wave_mod = 0.55 + 0.45 * math.sin(self.phase * 3.0 + i * 0.95)
+            amp = max(0.14, self.smooth_level * wave_mod)
+            if self.done:
+                amp = 0.16
+            bh = 4.0 + amp * (height - 8.0)
+            x = start_x + i * (bar_w + gap)
+            y = cy - bh / 2.0
+            if self.done:
+                cr.set_source_rgba(0.20, 0.80, 0.45, 0.9)
+            else:
+                cr.set_source_rgba(0.95, 0.96, 1.0, 0.88)
+            cr.rectangle(x, y, bar_w, bh)
+            cr.fill()
+
+    def tick_anim(self) -> bool:
+        self.phase += 0.16
+        self.smooth_level += (self.level - self.smooth_level) * 0.35
+        self.level *= 0.92
+        self.wave.queue_draw()
+        return True
+
+    def start_stream(self):
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        if STOP_FILE.exists():
+            STOP_FILE.unlink(missing_ok=True)
+        PID_FILE.write_text(str(os.getpid()), encoding="utf-8")
+
+        def worker():
+            cmd = [TALKIE_BIN, "stream", "--lang", self.lang]
+            try:
+                self.proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    bufsize=1,
+                )
+            except Exception as exc:
+                GLib.idle_add(self.finish_ui, f"Error: {exc}")
+                return
+
+            assert self.proc.stdout is not None
+            for raw in self.proc.stdout:
+                line = raw.strip()
+                if line.startswith("LEVEL:"):
+                    try:
+                        self.level = float(line[6:])
+                    except ValueError:
+                        pass
+                elif line.startswith("TEXT:"):
+                    txt = line[5:].strip()
+                    if txt:
+                        GLib.idle_add(self.set_live_text, txt)
+                elif line.startswith("DONE:"):
+                    txt = line[5:].strip()
+                    GLib.idle_add(self.finish_ui, txt)
+                    break
+
+            self.proc.wait()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def set_live_text(self, text: str):
+        self.text_label.remove_css_class("pill-muted")
+        self.text_label.add_css_class("pill-text")
+        self.text_label.set_text(text)
+
+    def finish_ui(self, text: str):
+        self.done = True
+        self.stop_btn.set_sensitive(False)
+        self.stop_btn.set_label("Done")
+        if text:
+            self.set_live_text(f"Copied: {text}")
+        else:
+            self.text_label.set_text("No speech detected")
+        GLib.timeout_add(650, self._quit_cleanly)
+
+    def on_stop(self, _btn=None):
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        STOP_FILE.write_text("1", encoding="utf-8")
+        self.stop_btn.set_sensitive(False)
+        self.stop_btn.set_label("…")
+
+    def on_key_pressed(self, _ctrl, keyval, _keycode, _state):
+        if keyval in (Gdk.KEY_Escape, Gdk.KEY_Return):
+            self.on_stop()
+            return True
+        return False
+
+    def _quit_cleanly(self):
+        PID_FILE.unlink(missing_ok=True)
+        STOP_FILE.unlink(missing_ok=True)
+        app = self.get_application()
+        if app:
+            app.quit()
+        return False
+
+    def on_close(self, _win):
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        STOP_FILE.write_text("1", encoding="utf-8")
+        PID_FILE.unlink(missing_ok=True)
+        return False
+
+
+class PillApp(Gtk.Application):
+    def __init__(self, lang: str):
+        super().__init__(application_id="dev.talkie.pill")
+        self.lang = lang
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = TalkiePill(self, self.lang)
+        win.present()
+
+
+def main():
+    lang = "en"
+    args = sys.argv[1:]
+    if "--lang" in args:
+        idx = args.index("--lang")
+        if idx + 1 < len(args):
+            lang = args[idx + 1]
+    return PillApp(lang).run(None)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

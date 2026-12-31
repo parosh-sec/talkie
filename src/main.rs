@@ -5,11 +5,11 @@ mod config;
 mod platform;
 
 use std::fs;
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use config::AppConfig;
 
@@ -40,6 +40,10 @@ fn main() {
         "toggle" => {
             let (cfg, _) = parse_flags(&args[1..], base_cfg);
             cmd_toggle(&cfg)
+        }
+        "stream" => {
+            let (cfg, _) = parse_flags(&args[1..], base_cfg);
+            cmd_stream(&cfg)
         }
         "file" => {
             let (cfg, rest) = parse_flags(&args[1..], base_cfg);
@@ -240,84 +244,71 @@ fn cmd_once(cfg: &AppConfig) -> Result<(), String> {
 }
 
 /// Ideal for a GNOME Wayland custom shortcut:
-/// - 1st call starts recording in the background
-/// - 2nd call stops recording, transcribes, copies to clipboard, and pastes if available
+/// - 1st call opens the live animated listening pill (streaming words as you speak!)
+/// - 2nd call tells the pill to stop, finish transcribing, copy/paste, and close
 fn cmd_toggle(cfg: &AppConfig) -> Result<(), String> {
     let dir = runtime_dir();
     fs::create_dir_all(&dir).map_err(|e| format!("Failed to create runtime dir: {e}"))?;
-    let pid_file = dir.join("rec.pid");
-    let wav_file = dir.join("rec.wav");
-    let plat = platform::current();
+    let pill_pid_file = dir.join("pill.pid");
+    let stop_file = dir.join("stop");
 
-    if pid_file.exists() {
-        let pid_str = fs::read_to_string(&pid_file).unwrap_or_default();
-        let _ = fs::remove_file(&pid_file);
+    if pill_pid_file.exists() {
+        let pid_str = fs::read_to_string(&pill_pid_file).unwrap_or_default();
         if let Ok(pid) = pid_str.trim().parse::<u32>() {
-            audio::stop_pid(pid);
-            // Give pw-record/arecord a moment to flush WAV header.
-            thread::sleep(Duration::from_millis(180));
-        }
-
-        let samples = audio::read_wav_mono_f32(&wav_file)?;
-        let _ = fs::remove_file(&wav_file);
-
-        let engine = asr::AsrEngine::load(&cfg.lang, Some(cfg.beam), cfg.threads)?;
-        let result = engine.transcribe(&samples)?;
-        let text = cleanup::clean_text(&result.text, cfg.remove_fillers);
-        if text.is_empty() {
-            plat.notify("Talkie", "No speech detected");
-            return Ok(());
-        }
-
-        plat.copy_to_clipboard(&text)?;
-        if cfg.auto_paste {
-            if let Err(e) = plat.paste_active_window() {
-                plat.notify("Talkie (copied)", &text);
-                eprintln!("[paste] {e}");
-            } else {
-                plat.notify("Talkie", &text);
+            if pid_is_alive(pid) {
+                let _ = fs::write(&stop_file, "1");
+                return Ok(());
             }
-        } else {
-            plat.notify("Talkie (copied)", &text);
         }
-        println!("{text}");
+        let _ = fs::remove_file(&pill_pid_file);
+    }
+
+    let _ = fs::remove_file(&stop_file);
+    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    let pill_bin = PathBuf::from(&home).join(".local").join("bin").join("talkie-pill");
+    if pill_bin.exists() {
+        let child = Command::new(&pill_bin)
+            .args(["--lang", &cfg.lang])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("Failed to launch {}: {e}", pill_bin.display()))?;
+        fs::write(&pill_pid_file, child.id().to_string())
+            .map_err(|e| format!("Failed to write pill pid file: {e}"))?;
         return Ok(());
     }
 
-    // Start recording detached so the hotkey shortcut exits immediately.
-    let _ = fs::remove_file(&wav_file);
-    let child = if cmd_exists("pw-record") {
+    // Fallback if talkie-pill isn't installed: run headless stream directly.
+    cmd_stream(cfg)
+}
+
+/// Live streaming transcription over PipeWire/ALSA stdout.
+/// Emits simple line-based events: `READY`, `LEVEL:<0..1>`, `TEXT:<live>`, `DONE:<final>`.
+fn cmd_stream(cfg: &AppConfig) -> Result<(), String> {
+    let dir = runtime_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create runtime dir: {e}"))?;
+    let stop_file = dir.join("stop");
+    let _ = fs::remove_file(&stop_file);
+
+    let engine = asr::AsrEngine::load(&cfg.lang, Some(cfg.beam), cfg.threads)?;
+    let mut session = engine.new_session()?;
+    let mut live = asr::LiveTranscript::default();
+    let plat = platform::current();
+
+    let mut rec = if cmd_exists("pw-record") {
         Command::new("pw-record")
-            .args([
-                "--rate",
-                "16000",
-                "--channels",
-                "1",
-                "--format",
-                "s16",
-                wav_file.to_str().ok_or("Invalid wav path")?,
-            ])
+            .args(["--raw", "--rate", "16000", "--channels", "1", "--format", "s16", "-"])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to start pw-record: {e}"))?
     } else if cmd_exists("arecord") {
         Command::new("arecord")
-            .args([
-                "-q",
-                "-f",
-                "S16_LE",
-                "-r",
-                "16000",
-                "-c",
-                "1",
-                "-t",
-                "wav",
-                wav_file.to_str().ok_or("Invalid wav path")?,
-            ])
+            .args(["-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-t", "raw", "-"])
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|e| format!("Failed to start arecord: {e}"))?
@@ -325,10 +316,97 @@ fn cmd_toggle(cfg: &AppConfig) -> Result<(), String> {
         return Err("No audio recorder found (need pw-record or arecord).".into());
     };
 
-    fs::write(&pid_file, child.id().to_string())
-        .map_err(|e| format!("Failed to write pid file: {e}"))?;
-    plat.notify("Talkie", &format!("Listening ({})...", cfg.lang));
+    let mut stdout = rec.stdout.take().ok_or("No audio stdout")?;
+    let rec_pid = rec.id();
+    let out = io::stdout();
+
+    {
+        let mut handle = out.lock();
+        let _ = writeln!(handle, "READY");
+        let _ = handle.flush();
+    }
+
+    // 160 ms chunks of 16 kHz mono s16le (2560 samples = 5120 bytes)
+    let mut buf = [0u8; 5120];
+    let mut samples = Vec::with_capacity(2560);
+    let mut last_level = Instant::now();
+    let mut last_text = String::new();
+
+    // Watch for stop file in a helper thread so blocking `read` unblocks cleanly.
+    let stop_clone = stop_file.clone();
+    let _watcher = thread::spawn(move || loop {
+        if stop_clone.exists() {
+            audio::stop_pid(rec_pid);
+            break;
+        }
+        thread::sleep(Duration::from_millis(80));
+    });
+
+    loop {
+        if stop_file.exists() {
+            break;
+        }
+        let n = match stdout.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        let aligned = n - (n % 2);
+        if aligned == 0 {
+            continue;
+        }
+        samples.clear();
+        let mut sum_sq = 0.0f32;
+        for pair in buf[..aligned].chunks_exact(2) {
+            let s = i16::from_le_bytes([pair[0], pair[1]]) as f32 / 32768.0;
+            sum_sq += s * s;
+            samples.push(s);
+        }
+        let rms = (sum_sq / samples.len().max(1) as f32).sqrt();
+        let level = (rms * 6.0).clamp(0.0, 1.0);
+        if last_level.elapsed() >= Duration::from_millis(60) {
+            let mut handle = out.lock();
+            let _ = writeln!(handle, "LEVEL:{level:.3}");
+            let _ = handle.flush();
+            last_level = Instant::now();
+        }
+
+        let events = session.push(&samples);
+        if live.apply(events) {
+            let text = cleanup::clean_text(&live.full_text(), cfg.remove_fillers);
+            if text != last_text {
+                let mut handle = out.lock();
+                let _ = writeln!(handle, "TEXT:{text}");
+                let _ = handle.flush();
+                last_text = text;
+            }
+        }
+    }
+
+    audio::stop_pid(rec_pid);
+    let _ = rec.wait();
+    let _ = fs::remove_file(&stop_file);
+
+    live.apply(session.finish());
+    let final_text = cleanup::clean_text(&live.full_text(), cfg.remove_fillers);
+
+    if !final_text.is_empty() {
+        let _ = plat.copy_to_clipboard(&final_text);
+        if cfg.auto_paste {
+            if let Err(e) = plat.paste_active_window() {
+                eprintln!("[paste] {e}");
+            }
+        }
+    }
+
+    let mut handle = out.lock();
+    let _ = writeln!(handle, "DONE:{final_text}");
+    let _ = handle.flush();
     Ok(())
+}
+
+fn pid_is_alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
 }
 
 fn cmd_exists(cmd: &str) -> bool {
