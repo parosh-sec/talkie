@@ -203,8 +203,8 @@ class TalkieWindow(Gtk.ApplicationWindow):
         self.lang_dd.connect("notify::selected", self._update_hindi_btn)
         settings_box.append(make_setting_row("Language", self.lang_dd))
 
-        # One-click Hindi download button (shown only if Hindi pack is missing)
-        self.hindi_btn = Gtk.Button(label="Download Hindi Pack (~31 MB download)")
+        # One-click Hindi download button (shown only when Hindi is selected & not installed)
+        self.hindi_btn = Gtk.Button(label="Download Hindi (31 MB)")
         self.hindi_btn.connect("clicked", self.on_download_hindi)
         settings_box.append(self.hindi_btn)
         self._update_hindi_btn()
@@ -271,14 +271,11 @@ class TalkieWindow(Gtk.ApplicationWindow):
             GLib.idle_add(self.on_save, None)
 
     def _lang_labels(self) -> list[str]:
-        return [
-            f"English ({'installed' if model_installed('en') else 'missing'})",
-            f"Hindi ({'installed' if model_installed('hi') else 'missing'})",
-        ]
+        return ["English", "Hindi"]
 
     def _update_hindi_btn(self, *_args):
-        missing = not model_installed("hi")
-        self.hindi_btn.set_visible(missing)
+        selected_hindi = self.lang_dd.get_selected() == 1
+        self.hindi_btn.set_visible(selected_hindi and not model_installed("hi"))
 
     def on_download_hindi(self, _btn):
         self.hindi_btn.set_sensitive(False)
