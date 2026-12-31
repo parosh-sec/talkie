@@ -23,6 +23,21 @@ download_gz() {
     echo "[ok] Extracted: $out"
 }
 
+ensure_tinyasr_source() {
+    if [[ -f "vendor/tinyasr/Cargo.toml" ]]; then
+        return
+    fi
+    echo "[dl] Fetching tinyasr Rust source only (skipping 1.3 GB models folder)..."
+    mkdir -p vendor
+    git clone --filter=blob:none --no-checkout --depth 1 https://github.com/dkaraush/tinyasr.git vendor/tinyasr
+    git -C vendor/tinyasr sparse-checkout init --cone
+    git -C vendor/tinyasr sparse-checkout set src include
+    git -C vendor/tinyasr checkout
+    rm -rf vendor/tinyasr/.git
+    echo "[ok] tinyasr source ready (~850 KB)."
+}
+
+ensure_tinyasr_source
 download_gz "en-ru-uk.tzf.gz"
 download_gz "silero_vad.onnx.gz"
 if [[ "$WITH_HINDI" == "1" ]]; then

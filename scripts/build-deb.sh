@@ -11,8 +11,26 @@ if [[ -f "${XDG_DATA_HOME:-$HOME/.local/share}/talkie/models/en-ru-uk.tzf" ]]; t
 elif [[ -f "/usr/share/talkie/models/en-ru-uk.tzf" ]]; then
     MODELS_SRC="/usr/share/talkie/models"
 else
-    echo "Error: English model or silero_vad.onnx not found in ~/.local/share/talkie/models or /usr/share/talkie/models"
-    exit 1
+    MODELS_SRC="/tmp/talkie_build_models"
+    HF_BASE="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
+    mkdir -p "$MODELS_SRC"
+    for f in en-ru-uk.tzf.gz silero_vad.onnx.gz; do
+        out="$MODELS_SRC/${f%.gz}"
+        if [[ ! -f "$out" ]]; then
+            echo "[dl] Downloading $f..."
+            curl -fsSL "$HF_BASE/$f" | gzip -d > "$out"
+        fi
+    done
+fi
+
+if [[ ! -f "vendor/tinyasr/Cargo.toml" ]]; then
+    echo "[dl] Fetching tinyasr Rust source only (skipping 1.3 GB models folder)..."
+    mkdir -p vendor
+    git clone --filter=blob:none --no-checkout --depth 1 https://github.com/dkaraush/tinyasr.git vendor/tinyasr
+    git -C vendor/tinyasr sparse-checkout init --cone
+    git -C vendor/tinyasr sparse-checkout set src include
+    git -C vendor/tinyasr checkout
+    rm -rf vendor/tinyasr/.git
 fi
 
 echo "[build] Compiling talkie (release)..."

@@ -114,17 +114,25 @@ fn parse_flags(args: &[String], mut cfg: AppConfig) -> (AppConfig, Vec<String>) 
 fn cmd_setup(cfg: &AppConfig) -> Result<(), String> {
     let current_exe =
         std::env::current_exe().map_err(|e| format!("Cannot locate current binary: {e}"))?;
-    let target = install_bin_path();
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create bin dir: {e}"))?;
-    }
-    if current_exe != target {
-        fs::copy(&current_exe, &target)
-            .map_err(|e| format!("Failed to install binary to {}: {e}", target.display()))?;
-        println!("Installed binary: {}", target.display());
+    let is_system_install = current_exe.starts_with("/usr/") || current_exe.starts_with("/bin/");
+
+    let target = if is_system_install {
+        println!("Using system binary: {}", current_exe.display());
+        current_exe
     } else {
-        println!("Binary already installed: {}", target.display());
-    }
+        let local_target = install_bin_path();
+        if let Some(parent) = local_target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Failed to create bin dir: {e}"))?;
+        }
+        if current_exe != local_target {
+            fs::copy(&current_exe, &local_target)
+                .map_err(|e| format!("Failed to install binary to {}: {e}", local_target.display()))?;
+            println!("Installed binary: {}", local_target.display());
+        } else {
+            println!("Binary already installed: {}", local_target.display());
+        }
+        local_target
+    };
 
     let cfg_path = cfg.save()?;
     println!("Saved config: {}", cfg_path.display());

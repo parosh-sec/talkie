@@ -266,6 +266,10 @@ class TalkieWindow(Gtk.ApplicationWindow):
         self._sync_button_state()
         GLib.timeout_add(600, self._sync_button_state)
 
+        # On first launch (e.g., right after installing the .deb), auto-register the hotkey once.
+        if not CONFIG_PATH.exists():
+            GLib.idle_add(self.on_save, None)
+
     def _lang_labels(self) -> list[str]:
         return [
             f"English ({'installed' if model_installed('en') else 'missing'})",
