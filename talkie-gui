@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimal native GTK4 desktop app for talkie (0 extra crates, uses system GTK4)."""
+"""Minimal native GTK4 desktop app for talkie (zero extra crates, uses system GTK4)."""
 
 import os
 import subprocess
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk
 
@@ -15,15 +16,50 @@ HOME = Path.home()
 CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "talkie" / "config.toml"
 MODELS_DIR = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "talkie" / "models"
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "talkie"
-PID_FILE = RUNTIME_DIR / "rec.pid"
+PID_FILE = RUNTIME_DIR / "pill.pid"
 TALKIE_BIN = HOME / ".local/bin/talkie"
 
 
 def find_talkie_bin() -> str:
-    for candidate in (TALKIE_BIN, Path("/usr/bin/talkie"), Path(__file__).resolve().parent / "target/release/talkie"):
+    for candidate in (
+        TALKIE_BIN,
+        Path("/usr/bin/talkie"),
+        Path(__file__).resolve().parent / "target/release/talkie",
+    ):
         if candidate.exists():
             return str(candidate)
     return "talkie"
+
+
+def find_icon_path() -> str | None:
+    for candidate in (
+        Path(__file__).resolve().parent / "icons/talkie.svg",
+        HOME / ".local/share/icons/hicolor/scalable/apps/talkie.svg",
+        Path("/usr/share/icons/hicolor/scalable/apps/talkie.svg"),
+    ):
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def pretty_hotkey(accel: str) -> str:
+    s = accel
+    for raw, nice in (
+        ("<Control>", "Ctrl + "),
+        ("<Primary>", "Ctrl + "),
+        ("<Shift>", "Shift + "),
+        ("<Alt>", "Alt + "),
+        ("<Super>", "Super + "),
+    ):
+        s = s.replace(raw, nice)
+    if s.endswith("space"):
+        s = s[:-5] + "Space"
+    elif s:
+        parts = s.split(" + ")
+        if parts[-1] and len(parts[-1]) == 1:
+            parts[-1] = parts[-1].upper()
+        s = " + ".join(parts)
+    return s
 
 
 def load_config() -> dict:
@@ -77,80 +113,86 @@ def model_installed(lang: str) -> bool:
     return has_vad and has_asr
 
 
+def make_setting_row(label_text: str, widget: Gtk.Widget) -> Gtk.Box:
+    row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    row.set_valign(Gtk.Align.CENTER)
+    lbl = Gtk.Label(label=label_text)
+    lbl.set_halign(Gtk.Align.START)
+    lbl.set_valign(Gtk.Align.CENTER)
+    lbl.set_hexpand(True)
+    widget.set_valign(Gtk.Align.CENTER)
+    row.append(lbl)
+    row.append(widget)
+    return row
+
+
 class TalkieWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application):
         super().__init__(application=app, title="Talkie")
-        self.set_default_size(380, 460)
-        self.set_resizable(False)
+        self.set_default_size(460, 520)
+        self.set_size_request(400, 440)
+        self.set_resizable(True)
+        self.set_icon_name("talkie")
+
         self.bin_path = find_talkie_bin()
         self.cfg = load_config()
-        self.busy = False
+        self.capturing_hotkey = False
 
-        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        root.set_margin_top(18)
-        root.set_margin_bottom(18)
-        root.set_margin_start(18)
-        root.set_margin_end(18)
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        root.set_margin_top(20)
+        root.set_margin_bottom(20)
+        root.set_margin_start(22)
+        root.set_margin_end(22)
         self.set_child(root)
 
-        # Header
-        header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        # Header with custom app icon
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        header.set_halign(Gtk.Align.CENTER)
+        header.set_valign(Gtk.Align.CENTER)
+        icon_path = find_icon_path()
+        if icon_path:
+            logo = Gtk.Image.new_from_file(icon_path)
+            logo.set_pixel_size(48)
+        else:
+            logo = Gtk.Image.new_from_icon_name("talkie")
+            logo.set_pixel_size(48)
+        header.append(logo)
+
+        title_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title_box.set_valign(Gtk.Align.CENTER)
         title = Gtk.Label(label="Talkie")
         title.add_css_class("title-2")
-        title.set_halign(Gtk.Align.CENTER)
+        title.set_halign(Gtk.Align.START)
         subtitle = Gtk.Label(label="Offline voice-to-text · TinyASR")
         subtitle.add_css_class("dim-label")
-        subtitle.set_halign(Gtk.Align.CENTER)
-        header.append(title)
-        header.append(subtitle)
+        subtitle.set_halign(Gtk.Align.START)
+        title_box.append(title)
+        title_box.append(subtitle)
+        header.append(title_box)
         root.append(header)
 
-        # Status & main button
-        self.status_label = Gtk.Label(label="Ready")
+        # Status + main trigger button
+        self.status_label = Gtk.Label(
+            label=f"Ready — press {pretty_hotkey(self.cfg['hotkey'])} anywhere"
+        )
         self.status_label.set_halign(Gtk.Align.CENTER)
+        self.status_label.add_css_class("dim-label")
         root.append(self.status_label)
 
-        self.rec_btn = Gtk.Button(label="Start Recording")
+        self.rec_btn = Gtk.Button(label="Start Listening Pill")
         self.rec_btn.add_css_class("suggested-action")
         self.rec_btn.set_size_request(-1, 44)
         self.rec_btn.connect("clicked", self.on_toggle_record)
         root.append(self.rec_btn)
 
-        # Transcript area
-        tx_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        tx_title = Gtk.Label(label="Last Transcript")
-        tx_title.add_css_class("heading")
-        tx_title.set_hexpand(True)
-        tx_title.set_halign(Gtk.Align.START)
-        copy_btn = Gtk.Button(label="Copy")
-        copy_btn.connect("clicked", self.on_copy)
-        tx_header.append(tx_title)
-        tx_header.append(copy_btn)
-        root.append(tx_header)
-
-        self.tx_buffer = Gtk.TextBuffer()
-        tx_view = Gtk.TextView(buffer=self.tx_buffer)
-        tx_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        tx_view.set_editable(False)
-        tx_view.set_top_margin(8)
-        tx_view.set_bottom_margin(8)
-        tx_view.set_left_margin(8)
-        tx_view.set_right_margin(8)
-
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_min_content_height(100)
-        scroller.set_has_frame(True)
-        scroller.set_child(tx_view)
-        root.append(scroller)
-
-        # Settings
+        # Hint card for hotkey usage
         root.append(Gtk.Separator())
 
-        grid = Gtk.Grid(column_spacing=12, row_spacing=10)
-        root.append(grid)
+        # Settings rows (clean Box rows avoid GTK4 Grid baseline warnings!)
+        settings_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root.append(settings_box)
 
         # Language
-        lang_lbl = Gtk.Label(label="Language", halign=Gtk.Align.START)
         self.lang_values = ["en", "hi"]
         lang_names = [
             f"English ({'installed' if model_installed('en') else 'missing'})",
@@ -158,61 +200,129 @@ class TalkieWindow(Gtk.ApplicationWindow):
         ]
         self.lang_dd = Gtk.DropDown.new_from_strings(lang_names)
         self.lang_dd.set_selected(0 if self.cfg["lang"] != "hi" else 1)
-        self.lang_dd.set_hexpand(True)
-        grid.attach(lang_lbl, 0, 0, 1, 1)
-        grid.attach(self.lang_dd, 1, 0, 1, 1)
+        self.lang_dd.set_size_request(210, -1)
+        settings_box.append(make_setting_row("Language", self.lang_dd))
 
-        # Hotkey with click-to-capture button
-        hk_lbl = Gtk.Label(label="Hotkey", halign=Gtk.Align.START)
-        hk_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        hk_box.set_hexpand(True)
+        # Hotkey row with generous width + human-readable preview
+        hk_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        hk_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hk_lbl = Gtk.Label(label="Global Hotkey")
+        hk_lbl.set_halign(Gtk.Align.START)
+        hk_lbl.set_valign(Gtk.Align.CENTER)
+        hk_lbl.set_hexpand(True)
+        self.hk_display = Gtk.Label(label=pretty_hotkey(self.cfg["hotkey"]))
+        self.hk_display.add_css_class("heading")
+        self.hk_display.set_valign(Gtk.Align.CENTER)
+        self.hk_capture_btn = Gtk.Button(label="Change")
+        self.hk_capture_btn.set_valign(Gtk.Align.CENTER)
+        self.hk_capture_btn.set_tooltip_text("Click, then press any shortcut key combo")
+        self.hk_capture_btn.connect("clicked", self.on_start_capture)
+        hk_top.append(hk_lbl)
+        hk_top.append(self.hk_display)
+        hk_top.append(self.hk_capture_btn)
+        hk_row.append(hk_top)
+
         self.hk_entry = Gtk.Entry()
         self.hk_entry.set_text(self.cfg["hotkey"])
-        self.hk_entry.set_hexpand(True)
-        self.hk_capture_btn = Gtk.Button(label="Set")
-        self.hk_capture_btn.set_tooltip_text("Click, then press your desired shortcut keys")
-        self.hk_capture_btn.connect("clicked", self.on_start_capture)
-        hk_box.append(self.hk_entry)
-        hk_box.append(self.hk_capture_btn)
-        grid.attach(hk_lbl, 0, 1, 1, 1)
-        grid.attach(hk_box, 1, 1, 1, 1)
+        self.hk_entry.set_placeholder_text("<Control><Shift>space")
+        self.hk_entry.connect("changed", self.on_hk_entry_changed)
+        hk_row.append(self.hk_entry)
+        settings_box.append(hk_row)
 
-        self.capturing_hotkey = False
+        # Switches
+        self.paste_switch = Gtk.Switch(active=self.cfg["auto_paste"])
+        settings_box.append(make_setting_row("Auto-paste (Ctrl+V)", self.paste_switch))
+
+        self.filler_switch = Gtk.Switch(active=self.cfg["remove_fillers"])
+        settings_box.append(make_setting_row("Remove fillers (uh, um)", self.filler_switch))
+
+        # Save button
+        save_btn = Gtk.Button(label="Save & Apply Settings")
+        save_btn.set_size_request(-1, 38)
+        save_btn.connect("clicked", self.on_save)
+        root.append(save_btn)
+
+        # Footer hint
+        hint = Gtk.Label(
+            label="You don't need to keep this window open.\nClose it anytime — your hotkey keeps working."
+        )
+        hint.set_justify(Gtk.Justification.CENTER)
+        hint.add_css_class("dim-label")
+        hint.set_vexpand(True)
+        hint.set_valign(Gtk.Align.END)
+        root.append(hint)
+
         key_ctrl = Gtk.EventControllerKey()
         key_ctrl.connect("key-pressed", self.on_key_pressed)
         self.add_controller(key_ctrl)
-
-        # Toggles
-        self.paste_switch = Gtk.Switch(active=self.cfg["auto_paste"], halign=Gtk.Align.END)
-        grid.attach(Gtk.Label(label="Auto-paste (Ctrl+V)", halign=Gtk.Align.START), 0, 2, 1, 1)
-        grid.attach(self.paste_switch, 1, 2, 1, 1)
-
-        self.filler_switch = Gtk.Switch(active=self.cfg["remove_fillers"], halign=Gtk.Align.END)
-        grid.attach(Gtk.Label(label="Remove fillers (uh, um)", halign=Gtk.Align.START), 0, 3, 1, 1)
-        grid.attach(self.filler_switch, 1, 3, 1, 1)
-
-        # Save button
-        save_btn = Gtk.Button(label="Save & Apply Hotkey")
-        save_btn.connect("clicked", self.on_save)
-        root.append(save_btn)
 
         self._sync_button_state()
         GLib.timeout_add(600, self._sync_button_state)
 
     def _is_recording(self) -> bool:
-        return PID_FILE.exists()
+        if not PID_FILE.exists():
+            return False
+        try:
+            pid = int(PID_FILE.read_text(encoding="utf-8").strip())
+            return Path(f"/proc/{pid}").exists()
+        except Exception:
+            return False
 
     def _sync_button_state(self) -> bool:
-        if not self.busy:
-            if self._is_recording():
-                self.rec_btn.set_label("Stop & Transcribe")
-                self.rec_btn.remove_css_class("suggested-action")
-                self.rec_btn.add_css_class("destructive-action")
-                self.status_label.set_text("Listening…")
-            else:
-                self.rec_btn.set_label("Start Recording")
-                self.rec_btn.remove_css_class("destructive-action")
-                self.rec_btn.add_css_class("suggested-action")
+        if self._is_recording():
+            self.rec_btn.set_label("Stop Listening Pill")
+            self.rec_btn.remove_css_class("suggested-action")
+            self.rec_btn.add_css_class("destructive-action")
+        else:
+            self.rec_btn.set_label("Start Listening Pill")
+            self.rec_btn.remove_css_class("destructive-action")
+            self.rec_btn.add_css_class("suggested-action")
+        return True
+
+    def on_hk_entry_changed(self, _entry):
+        txt = self.hk_entry.get_text().strip()
+        if txt:
+            self.hk_display.set_text(pretty_hotkey(txt))
+
+    def on_start_capture(self, _btn):
+        self.capturing_hotkey = True
+        self.hk_capture_btn.set_label("Press keys…")
+        self.status_label.set_text("Press any key combo (Esc to cancel)")
+
+    def on_key_pressed(self, _ctrl, keyval, _keycode, state):
+        if not self.capturing_hotkey:
+            return False
+
+        if keyval in (
+            Gdk.KEY_Shift_L,
+            Gdk.KEY_Shift_R,
+            Gdk.KEY_Control_L,
+            Gdk.KEY_Control_R,
+            Gdk.KEY_Alt_L,
+            Gdk.KEY_Alt_R,
+            Gdk.KEY_Super_L,
+            Gdk.KEY_Super_R,
+            Gdk.KEY_Meta_L,
+            Gdk.KEY_Meta_R,
+        ):
+            return True
+
+        self.capturing_hotkey = False
+        self.hk_capture_btn.set_label("Change")
+
+        if keyval == Gdk.KEY_Escape:
+            self.status_label.set_text("Shortcut change cancelled")
+            return True
+
+        accel = Gtk.accelerator_name(keyval, state & Gtk.accelerator_get_default_mod_mask())
+        if not accel:
+            self.status_label.set_text("Could not read shortcut")
+            return True
+
+        accel = accel.replace("<Primary>", "<Control>")
+        self.hk_entry.set_text(accel)
+        self.hk_display.set_text(pretty_hotkey(accel))
+        self.status_label.set_text(f"Captured {pretty_hotkey(accel)} — click Save & Apply")
         return True
 
     def _collect_cfg(self) -> dict:
@@ -225,47 +335,10 @@ class TalkieWindow(Gtk.ApplicationWindow):
         self.cfg["remove_fillers"] = self.filler_switch.get_active()
         return self.cfg
 
-    def on_start_capture(self, _btn):
-        self.capturing_hotkey = True
-        self.hk_capture_btn.set_label("Press keys…")
-        self.status_label.set_text("Press a key combo (Esc to cancel)")
-
-    def on_key_pressed(self, _ctrl, keyval, _keycode, state):
-        if not self.capturing_hotkey:
-            return False
-
-        # Ignore lone modifier presses until a main key is hit.
-        if keyval in (
-            Gdk.KEY_Shift_L, Gdk.KEY_Shift_R,
-            Gdk.KEY_Control_L, Gdk.KEY_Control_R,
-            Gdk.KEY_Alt_L, Gdk.KEY_Alt_R,
-            Gdk.KEY_Super_L, Gdk.KEY_Super_R,
-            Gdk.KEY_Meta_L, Gdk.KEY_Meta_R,
-        ):
-            return True
-
-        self.capturing_hotkey = False
-        self.hk_capture_btn.set_label("Set")
-
-        if keyval == Gdk.KEY_Escape:
-            self.status_label.set_text("Hotkey capture cancelled")
-            return True
-
-        accel = Gtk.accelerator_name(keyval, state & Gtk.accelerator_get_default_mod_mask())
-        if not accel:
-            self.status_label.set_text("Could not read shortcut")
-            return True
-
-        # GNOME gsettings prefers <Control> / <Alt> / <Shift> / <Super>
-        accel = accel.replace("<Primary>", "<Control>")
-        self.hk_entry.set_text(accel)
-        self.status_label.set_text(f"Captured {accel} — click Save & Apply")
-        return True
-
     def on_save(self, _btn):
         cfg = self._collect_cfg()
         save_config(cfg)
-        self.status_label.set_text("Applying shortcut…")
+        self.status_label.set_text("Applying settings…")
 
         def worker():
             p = subprocess.run(
@@ -273,59 +346,22 @@ class TalkieWindow(Gtk.ApplicationWindow):
                 capture_output=True,
                 text=True,
             )
-            msg = "Saved & hotkey applied" if p.returncode == 0 else (p.stderr.strip() or "Failed to save")
+            if p.returncode == 0:
+                msg = f"Saved — press {pretty_hotkey(cfg['hotkey'])} anywhere"
+            else:
+                msg = p.stderr.strip() or "Failed to save"
             GLib.idle_add(self.status_label.set_text, msg)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def on_toggle_record(self, _btn):
-        if self.busy:
-            return
         cfg = self._collect_cfg()
         save_config(cfg)
-
-        stopping = self._is_recording()
-        if stopping:
-            self.busy = True
-            self.rec_btn.set_sensitive(False)
-            self.status_label.set_text("Transcribing…")
-
-        def worker():
-            p = subprocess.run(
-                [self.bin_path, "toggle", "--lang", cfg["lang"]],
-                capture_output=True,
-                text=True,
-            )
-
-            def done():
-                self.busy = False
-                self.rec_btn.set_sensitive(True)
-                if p.returncode != 0:
-                    self.status_label.set_text(p.stderr.strip() or "Error")
-                elif stopping:
-                    text = p.stdout.strip()
-                    if text:
-                        self.tx_buffer.set_text(text)
-                        self.status_label.set_text("Done — copied to clipboard")
-                    else:
-                        self.status_label.set_text("No speech detected")
-                else:
-                    self.status_label.set_text("Listening…")
-                self._sync_button_state()
-
-            GLib.idle_add(done)
-
-        threading.Thread(target=worker, daemon=True).start()
-
-    def on_copy(self, _btn):
-        start, end = self.tx_buffer.get_bounds()
-        text = self.tx_buffer.get_text(start, end, False)
-        if not text:
-            return
-        display = Gdk.Display.get_default()
-        if display is not None:
-            display.get_clipboard().set(text)
-            self.status_label.set_text("Copied to clipboard")
+        subprocess.Popen(
+            [self.bin_path, "toggle", "--lang", cfg["lang"]],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
 
 class TalkieApp(Gtk.Application):

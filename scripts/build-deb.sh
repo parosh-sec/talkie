@@ -21,6 +21,7 @@ mkdir -p \
     "$STAGE/DEBIAN" \
     "$STAGE/usr/bin" \
     "$STAGE/usr/share/applications" \
+    "$STAGE/usr/share/icons/hicolor/scalable/apps" \
     "$STAGE/usr/share/talkie/models" \
     "$DIST_DIR"
 
@@ -28,6 +29,7 @@ install -m 755 target/release/talkie "$STAGE/usr/bin/talkie"
 install -m 755 talkie-pill "$STAGE/usr/bin/talkie-pill"
 install -m 755 talkie-gui "$STAGE/usr/bin/talkie-gui"
 install -m 644 talkie.desktop "$STAGE/usr/share/applications/talkie.desktop"
+install -m 644 icons/talkie.svg "$STAGE/usr/share/icons/hicolor/scalable/apps/talkie.svg"
 install -m 644 "$MODELS_SRC/en-ru-uk.tzf" "$STAGE/usr/share/talkie/models/en-ru-uk.tzf"
 install -m 644 "$MODELS_SRC/silero_vad.onnx" "$STAGE/usr/share/talkie/models/silero_vad.onnx"
 

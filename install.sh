@@ -4,11 +4,12 @@ set -euo pipefail
 MODELS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/talkie/models"
 BIN_DIR="$HOME/.local/bin"
 APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 HF_BASE="https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models"
 HOTKEY="${1:-<Control><Shift>space}"
 WITH_HINDI="${WITH_HINDI:-0}"
 
-mkdir -p "$MODELS_DIR" "$BIN_DIR" "$APP_DIR"
+mkdir -p "$MODELS_DIR" "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 
 download_gz() {
     local name="$1"
@@ -35,6 +36,7 @@ echo "[setup] Installing CLI, GUI launcher, desktop entry & registering hotkey (
 ./target/release/talkie setup --hotkey "$HOTKEY"
 install -m 755 ./talkie-gui "$BIN_DIR/talkie-gui"
 install -m 755 ./talkie-pill "$BIN_DIR/talkie-pill"
+install -m 644 ./icons/talkie.svg "$ICON_DIR/talkie.svg"
 sed "s|Exec=talkie-gui|Exec=$BIN_DIR/talkie-gui|" ./talkie.desktop > "$APP_DIR/talkie.desktop"
 echo "[ok] Installed app launcher: $APP_DIR/talkie.desktop"
 echo "Launch 'Talkie' from your app menu or run: $BIN_DIR/talkie-gui"
