@@ -1,0 +1,293 @@
+#!/usr/bin/env python3
+"""Minimal native GTK4 desktop app for talkie (0 extra crates, uses system GTK4)."""
+
+import os
+import subprocess
+import threading
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk
+
+HOME = Path.home()
+CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config")) / "talkie" / "config.toml"
+MODELS_DIR = Path(os.environ.get("XDG_DATA_HOME", HOME / ".local/share")) / "talkie" / "models"
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "talkie"
+PID_FILE = RUNTIME_DIR / "rec.pid"
+TALKIE_BIN = HOME / ".local/bin/talkie"
+
+
+def find_talkie_bin() -> str:
+    if TALKIE_BIN.exists():
+        return str(TALKIE_BIN)
+    local_release = Path(__file__).resolve().parent / "target/release/talkie"
+    if local_release.exists():
+        return str(local_release)
+    return "talkie"
+
+
+def load_config() -> dict:
+    cfg = {
+        "lang": "en",
+        "hotkey": "<Alt>space",
+        "beam": 4,
+        "threads": 2,
+        "auto_paste": True,
+        "remove_fillers": True,
+    }
+    if not CONFIG_PATH.exists():
+        return cfg
+    for raw in CONFIG_PATH.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if "=" not in line:
+            continue
+        k, v = [p.strip() for p in line.split("=", 1)]
+        v = v.strip('"').strip("'")
+        if k in ("lang", "hotkey") and v:
+            cfg[k] = v
+        elif k in ("beam", "threads"):
+            try:
+                cfg[k] = max(1, int(v))
+            except ValueError:
+                pass
+        elif k in ("auto_paste", "remove_fillers"):
+            cfg[k] = v.lower() in ("true", "1", "yes", "on")
+    return cfg
+
+
+def save_config(cfg: dict) -> None:
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    CONFIG_PATH.write_text(
+        "# talkie configuration\n"
+        f'lang = "{cfg["lang"]}"\n'
+        f'hotkey = "{cfg["hotkey"]}"\n'
+        f'beam = {cfg["beam"]}\n'
+        f'threads = {cfg["threads"]}\n'
+        f'auto_paste = {"true" if cfg["auto_paste"] else "false"}\n'
+        f'remove_fillers = {"true" if cfg["remove_fillers"] else "false"}\n',
+        encoding="utf-8",
+    )
+
+
+def model_installed(lang: str) -> bool:
+    name = "en-ru-uk.tzf" if lang == "en" else "hi-mr-ur.tzf"
+    return (MODELS_DIR / name).exists() and (MODELS_DIR / "silero_vad.onnx").exists()
+
+
+class TalkieWindow(Gtk.ApplicationWindow):
+    def __init__(self, app: Gtk.Application):
+        super().__init__(application=app, title="Talkie")
+        self.set_default_size(380, 460)
+        self.set_resizable(False)
+        self.bin_path = find_talkie_bin()
+        self.cfg = load_config()
+        self.busy = False
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        root.set_margin_top(18)
+        root.set_margin_bottom(18)
+        root.set_margin_start(18)
+        root.set_margin_end(18)
+        self.set_child(root)
+
+        # Header
+        header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        title = Gtk.Label(label="Talkie")
+        title.add_css_class("title-2")
+        title.set_halign(Gtk.Align.CENTER)
+        subtitle = Gtk.Label(label="Offline voice-to-text · TinyASR")
+        subtitle.add_css_class("dim-label")
+        subtitle.set_halign(Gtk.Align.CENTER)
+        header.append(title)
+        header.append(subtitle)
+        root.append(header)
+
+        # Status & main button
+        self.status_label = Gtk.Label(label="Ready")
+        self.status_label.set_halign(Gtk.Align.CENTER)
+        root.append(self.status_label)
+
+        self.rec_btn = Gtk.Button(label="Start Recording")
+        self.rec_btn.add_css_class("suggested-action")
+        self.rec_btn.set_size_request(-1, 44)
+        self.rec_btn.connect("clicked", self.on_toggle_record)
+        root.append(self.rec_btn)
+
+        # Transcript area
+        tx_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tx_title = Gtk.Label(label="Last Transcript")
+        tx_title.add_css_class("heading")
+        tx_title.set_hexpand(True)
+        tx_title.set_halign(Gtk.Align.START)
+        copy_btn = Gtk.Button(label="Copy")
+        copy_btn.connect("clicked", self.on_copy)
+        tx_header.append(tx_title)
+        tx_header.append(copy_btn)
+        root.append(tx_header)
+
+        self.tx_buffer = Gtk.TextBuffer()
+        tx_view = Gtk.TextView(buffer=self.tx_buffer)
+        tx_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        tx_view.set_editable(False)
+        tx_view.set_top_margin(8)
+        tx_view.set_bottom_margin(8)
+        tx_view.set_left_margin(8)
+        tx_view.set_right_margin(8)
+
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_min_content_height(100)
+        scroller.set_has_frame(True)
+        scroller.set_child(tx_view)
+        root.append(scroller)
+
+        # Settings
+        root.append(Gtk.Separator())
+
+        grid = Gtk.Grid(column_spacing=12, row_spacing=10)
+        root.append(grid)
+
+        # Language
+        lang_lbl = Gtk.Label(label="Language", halign=Gtk.Align.START)
+        self.lang_values = ["en", "hi"]
+        lang_names = [
+            f"English ({'installed' if model_installed('en') else 'missing'})",
+            f"Hindi ({'installed' if model_installed('hi') else 'missing'})",
+        ]
+        self.lang_dd = Gtk.DropDown.new_from_strings(lang_names)
+        self.lang_dd.set_selected(0 if self.cfg["lang"] != "hi" else 1)
+        self.lang_dd.set_hexpand(True)
+        grid.attach(lang_lbl, 0, 0, 1, 1)
+        grid.attach(self.lang_dd, 1, 0, 1, 1)
+
+        # Hotkey
+        hk_lbl = Gtk.Label(label="Hotkey", halign=Gtk.Align.START)
+        self.hk_entry = Gtk.Entry()
+        self.hk_entry.set_text(self.cfg["hotkey"])
+        self.hk_entry.set_hexpand(True)
+        grid.attach(hk_lbl, 0, 1, 1, 1)
+        grid.attach(self.hk_entry, 1, 1, 1, 1)
+
+        # Toggles
+        self.paste_switch = Gtk.Switch(active=self.cfg["auto_paste"], halign=Gtk.Align.END)
+        grid.attach(Gtk.Label(label="Auto-paste (Ctrl+V)", halign=Gtk.Align.START), 0, 2, 1, 1)
+        grid.attach(self.paste_switch, 1, 2, 1, 1)
+
+        self.filler_switch = Gtk.Switch(active=self.cfg["remove_fillers"], halign=Gtk.Align.END)
+        grid.attach(Gtk.Label(label="Remove fillers (uh, um)", halign=Gtk.Align.START), 0, 3, 1, 1)
+        grid.attach(self.filler_switch, 1, 3, 1, 1)
+
+        # Save button
+        save_btn = Gtk.Button(label="Save & Apply Hotkey")
+        save_btn.connect("clicked", self.on_save)
+        root.append(save_btn)
+
+        self._sync_button_state()
+        GLib.timeout_add(600, self._sync_button_state)
+
+    def _is_recording(self) -> bool:
+        return PID_FILE.exists()
+
+    def _sync_button_state(self) -> bool:
+        if not self.busy:
+            if self._is_recording():
+                self.rec_btn.set_label("Stop & Transcribe")
+                self.rec_btn.remove_css_class("suggested-action")
+                self.rec_btn.add_css_class("destructive-action")
+                self.status_label.set_text("Listening…")
+            else:
+                self.rec_btn.set_label("Start Recording")
+                self.rec_btn.remove_css_class("destructive-action")
+                self.rec_btn.add_css_class("suggested-action")
+        return True
+
+    def _collect_cfg(self) -> dict:
+        idx = self.lang_dd.get_selected()
+        self.cfg["lang"] = self.lang_values[idx] if idx in (0, 1) else "en"
+        hk = self.hk_entry.get_text().strip()
+        if hk:
+            self.cfg["hotkey"] = hk
+        self.cfg["auto_paste"] = self.paste_switch.get_active()
+        self.cfg["remove_fillers"] = self.filler_switch.get_active()
+        return self.cfg
+
+    def on_save(self, _btn):
+        cfg = self._collect_cfg()
+        save_config(cfg)
+        self.status_label.set_text("Applying shortcut…")
+
+        def worker():
+            p = subprocess.run(
+                [self.bin_path, "setup", "--hotkey", cfg["hotkey"], "--lang", cfg["lang"]],
+                capture_output=True,
+                text=True,
+            )
+            msg = "Saved & hotkey applied" if p.returncode == 0 else (p.stderr.strip() or "Failed to save")
+            GLib.idle_add(self.status_label.set_text, msg)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_toggle_record(self, _btn):
+        if self.busy:
+            return
+        cfg = self._collect_cfg()
+        save_config(cfg)
+
+        stopping = self._is_recording()
+        if stopping:
+            self.busy = True
+            self.rec_btn.set_sensitive(False)
+            self.status_label.set_text("Transcribing…")
+
+        def worker():
+            p = subprocess.run(
+                [self.bin_path, "toggle", "--lang", cfg["lang"]],
+                capture_output=True,
+                text=True,
+            )
+
+            def done():
+                self.busy = False
+                self.rec_btn.set_sensitive(True)
+                if p.returncode != 0:
+                    self.status_label.set_text(p.stderr.strip() or "Error")
+                elif stopping:
+                    text = p.stdout.strip()
+                    if text:
+                        self.tx_buffer.set_text(text)
+                        self.status_label.set_text("Done — copied to clipboard")
+                    else:
+                        self.status_label.set_text("No speech detected")
+                else:
+                    self.status_label.set_text("Listening…")
+                self._sync_button_state()
+
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_copy(self, _btn):
+        start, end = self.tx_buffer.get_bounds()
+        text = self.tx_buffer.get_text(start, end, False)
+        if not text:
+            return
+        display = Gdk.Display.get_default()
+        if display is not None:
+            display.get_clipboard().set(text)
+            self.status_label.set_text("Copied to clipboard")
+
+
+class TalkieApp(Gtk.Application):
+    def __init__(self):
+        super().__init__(application_id="dev.talkie.app")
+
+    def do_activate(self):
+        win = self.props.active_window
+        if not win:
+            win = TalkieWindow(self)
+        win.present()
+
+
+if __name__ == "__main__":
+    raise SystemExit(TalkieApp().run(None))

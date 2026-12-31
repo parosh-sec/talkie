@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Talkie
+Comment=Ultra-lightweight offline voice-to-text dictation (TinyASR)
+Exec=talkie-gui
+Icon=audio-input-microphone
+Terminal=false
+Categories=Utility;Audio;
+Keywords=voice;dictation;speech;transcription;tinyasr;
