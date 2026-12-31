@@ -58,16 +58,21 @@ impl Platform for LinuxPlatform {
     fn paste_active_window(&self) -> Result<(), String> {
         if self.is_wayland {
             if cmd_exists("ydotool") {
-                // Ctrl+V via ydotool (keycodes: 29 = LEFTCTRL, 47 = V)
-                let status = Command::new("ydotool")
+                let mut cmd = Command::new("ydotool");
+                // Detect ydotoold socket (systemd user service creates $XDG_RUNTIME_DIR/.ydotool_socket).
+                if let Some(sock) = find_ydotool_socket() {
+                    cmd.env("YDOTOOL_SOCKET", sock);
+                }
+                // Ctrl+V via ydotool (evdev keycodes: 29 = KEY_LEFTCTRL, 47 = KEY_V)
+                let output = cmd
                     .args(["key", "29:1", "47:1", "47:0", "29:0"])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
+                    .output()
                     .map_err(|e| format!("ydotool failed: {e}"))?;
-                if status.success() {
+                if output.status.success() {
                     return Ok(());
                 }
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("ydotool failed: {}", err.trim()));
             }
             return Err("Text copied to clipboard (install & enable ydotool for auto-paste on GNOME Wayland).".into());
         }
@@ -174,6 +179,24 @@ fn gsettings_set(schema: &str, key: &str, value: &str) -> Result<(), String> {
         return Err(format!("gsettings set {schema} {key} {value} failed"));
     }
     Ok(())
+}
+
+fn find_ydotool_socket() -> Option<String> {
+    if let Ok(env_sock) = std::env::var("YDOTOOL_SOCKET") {
+        if std::path::Path::new(&env_sock).exists() {
+            return Some(env_sock);
+        }
+    }
+    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
+        let p = format!("{xdg}/.ydotool_socket");
+        if std::path::Path::new(&p).exists() {
+            return Some(p);
+        }
+    }
+    if std::path::Path::new("/tmp/.ydotool_socket").exists() {
+        return Some("/tmp/.ydotool_socket".to_string());
+    }
+    None
 }
 
 fn cmd_exists(cmd: &str) -> bool {

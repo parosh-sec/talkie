@@ -185,6 +185,8 @@ class TalkiePill(Gtk.ApplicationWindow):
                     txt = line[5:].strip()
                     if txt:
                         GLib.idle_add(self.set_live_text, txt)
+                elif line == "HIDE":
+                    GLib.idle_add(self.hide_for_paste)
                 elif line.startswith("DONE:"):
                     txt = line[5:].strip()
                     GLib.idle_add(self.finish_ui, txt)
@@ -194,6 +196,11 @@ class TalkiePill(Gtk.ApplicationWindow):
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def hide_for_paste(self):
+        # Hide immediately so GNOME restores focus to the browser/editor cursor before Ctrl+V fires.
+        self.done = True
+        self.set_visible(False)
+
     def set_live_text(self, text: str):
         self.text_label.remove_css_class("pill-muted")
         self.text_label.add_css_class("pill-text")
@@ -201,13 +208,17 @@ class TalkiePill(Gtk.ApplicationWindow):
 
     def finish_ui(self, text: str):
         self.done = True
+        if not self.get_visible():
+            # Already hidden to paste directly into the user's cursor — exit cleanly right away.
+            self._quit_cleanly()
+            return
         self.stop_btn.set_sensitive(False)
         self.stop_btn.set_label("Done")
         if text:
             self.set_live_text(f"Copied: {text}")
         else:
             self.text_label.set_text("No speech detected")
-        GLib.timeout_add(650, self._quit_cleanly)
+        GLib.timeout_add(450, self._quit_cleanly)
 
     def on_stop(self, _btn=None):
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)

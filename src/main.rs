@@ -395,7 +395,15 @@ fn cmd_stream(cfg: &AppConfig) -> Result<(), String> {
 
     if !final_text.is_empty() {
         let _ = plat.copy_to_clipboard(&final_text);
+        // Tell talkie-pill to hide FIRST so GNOME returns keyboard focus
+        // back to the user's browser/editor cursor before we paste.
+        {
+            let mut handle = out.lock();
+            let _ = writeln!(handle, "HIDE");
+            let _ = handle.flush();
+        }
         if cfg.auto_paste {
+            thread::sleep(Duration::from_millis(240));
             if let Err(e) = plat.paste_active_window() {
                 eprintln!("[paste] {e}");
             }
