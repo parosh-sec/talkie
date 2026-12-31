@@ -29,33 +29,39 @@ pub fn models_dir() -> PathBuf {
 }
 
 pub fn resolve_model_paths(lang: &str) -> Result<(PathBuf, PathBuf), String> {
-    let dir = models_dir();
-    let vad = dir.join("silero_vad.onnx");
-    if !vad.exists() {
-        return Err(format!(
-            "Missing Silero VAD model at {}. Extract silero_vad.onnx there first.",
-            vad.display()
-        ));
-    }
+    let dirs = [models_dir(), PathBuf::from("/usr/share/talkie/models")];
+    let vad = dirs
+        .iter()
+        .map(|d| d.join("silero_vad.onnx"))
+        .find(|p| p.exists())
+        .ok_or_else(|| {
+            format!(
+                "Missing Silero VAD model. Expected silero_vad.onnx in {} or /usr/share/talkie/models.",
+                dirs[0].display()
+            )
+        })?;
 
     let asr_file = match lang.to_ascii_lowercase().as_str() {
         "en" | "ru" | "uk" => "en-ru-uk.tzf",
         "hi" | "mr" | "ur" => "hi-mr-ur.tzf",
         other => {
             return Err(format!(
-                "Unsupported language '{other}' in Phase 1. Use 'en' or 'hi' (or add its .tzf pack to {}).",
-                dir.display()
+                "Unsupported language '{other}'. Use 'en' or 'hi' (or add its .tzf pack to {}).",
+                dirs[0].display()
             ));
         }
     };
 
-    let asr = dir.join(asr_file);
-    if !asr.exists() {
-        return Err(format!(
-            "Missing ASR model pack at {}. Extract {asr_file}.gz there first.",
-            asr.display()
-        ));
-    }
+    let asr = dirs
+        .iter()
+        .map(|d| d.join(asr_file))
+        .find(|p| p.exists())
+        .ok_or_else(|| {
+            format!(
+                "Missing ASR model pack '{asr_file}' in {} or /usr/share/talkie/models.",
+                dirs[0].display()
+            )
+        })?;
 
     Ok((asr, vad))
 }

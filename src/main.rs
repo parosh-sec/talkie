@@ -265,9 +265,12 @@ fn cmd_toggle(cfg: &AppConfig) -> Result<(), String> {
 
     let _ = fs::remove_file(&stop_file);
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    let pill_bin = PathBuf::from(&home).join(".local").join("bin").join("talkie-pill");
-    if pill_bin.exists() {
-        let child = Command::new(&pill_bin)
+    let pill_candidates = [
+        PathBuf::from(&home).join(".local").join("bin").join("talkie-pill"),
+        PathBuf::from("/usr/bin/talkie-pill"),
+    ];
+    if let Some(pill_bin) = pill_candidates.iter().find(|p| p.exists()) {
+        let child = Command::new(pill_bin)
             .args(["--lang", &cfg.lang])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

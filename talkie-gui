@@ -20,11 +20,9 @@ TALKIE_BIN = HOME / ".local/bin/talkie"
 
 
 def find_talkie_bin() -> str:
-    if TALKIE_BIN.exists():
-        return str(TALKIE_BIN)
-    local_release = Path(__file__).resolve().parent / "target/release/talkie"
-    if local_release.exists():
-        return str(local_release)
+    for candidate in (TALKIE_BIN, Path("/usr/bin/talkie"), Path(__file__).resolve().parent / "target/release/talkie"):
+        if candidate.exists():
+            return str(candidate)
     return "talkie"
 
 
@@ -73,7 +71,10 @@ def save_config(cfg: dict) -> None:
 
 def model_installed(lang: str) -> bool:
     name = "en-ru-uk.tzf" if lang == "en" else "hi-mr-ur.tzf"
-    return (MODELS_DIR / name).exists() and (MODELS_DIR / "silero_vad.onnx").exists()
+    dirs = (MODELS_DIR, Path("/usr/share/talkie/models"))
+    has_vad = any((d / "silero_vad.onnx").exists() for d in dirs)
+    has_asr = any((d / name).exists() for d in dirs)
+    return has_vad and has_asr
 
 
 class TalkieWindow(Gtk.ApplicationWindow):

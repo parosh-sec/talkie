@@ -18,7 +18,10 @@ HOME = Path.home()
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "talkie"
 STOP_FILE = RUNTIME_DIR / "stop"
 PID_FILE = RUNTIME_DIR / "pill.pid"
-TALKIE_BIN = str(HOME / ".local/bin/talkie")
+TALKIE_BIN = next(
+    (p for p in (str(HOME / ".local/bin/talkie"), "/usr/bin/talkie") if Path(p).exists()),
+    "talkie",
+)
 
 CSS = b"""
 window.talkie-pill {

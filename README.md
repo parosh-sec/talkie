@@ -10,7 +10,17 @@ An ultra-lightweight, 100% offline voice-to-text dictation app built in Rust and
 
 ---
 
-## Quick Install (Linux)
+## Quick Install (Linux — `.deb`, Recommended)
+
+Download **`talkie_0.1.0_amd64.deb`** from [Releases](https://github.com/parosh-sec/talkie/releases) (includes the English model — works 100% offline immediately!):
+
+```bash
+sudo apt install ./talkie_0.1.0_amd64.deb
+```
+
+Then open **Talkie** from your app menu (or run `talkie setup` to bind **`Ctrl+Shift+Space`** automatically).
+
+### Optional: Build the `.deb` or Install from Source
 
 ### Requirements
 - Rust toolchain (`cargo`, edition 2024 — Rust 1.85+)
